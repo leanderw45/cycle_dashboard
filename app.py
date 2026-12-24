@@ -30,15 +30,17 @@ def fred(series):
 @st.cache_data(ttl="1h", show_spinner="Loading FRED data …")
 def load():
     with ThreadPoolExecutor(5) as pool:
-        return pd.concat(pool.map(fred, SERIES), axis=1).ffill()["1995":]
+        return pd.concat(pool.map(fred, SERIES), axis=1)["1995":]
 
 
 st.set_page_config("Business Cycle", "🧭", layout="wide")
-d = load()
+raw = load()
+d = raw.ffill()  # changes use raw, so late releases still compare full 6 or 12 months
 
 # Score = mean 6-month change per group, each series scaled by its own volatility, 3-month average
-change = d.pct_change(6) * 100
-change[RATES] = d[RATES].diff(6)
+change = (raw.pct_change(6, fill_method=None) * 100).ffill()
+change[RATES] = raw[RATES].diff(6).ffill()
+inflation = (raw.PCEPILFE.pct_change(12, fill_method=None) * 100).ffill()
 signal = change.assign(UNRATE=-change.UNRATE, T10Y3M=d.T10Y3M)
 score = pd.DataFrame({g: (signal[[*s]] / signal[[*s]].std()).mean(axis=1) for g, (_, s) in GROUPS.items()}).rolling(3).mean().dropna()
 score["Phase"] = [PHASES[l > 0, c > 0][0] for l, c in zip(score.Leading, score.Coincident)]
@@ -57,7 +59,7 @@ def tile(box, label, s, delta=None, unit="", **kw):
 
 a, b, c = st.columns(3)
 tile(a, "Fed funds rate, %", d.DFF, unit=" pp", delta_color="off")
-tile(b, "Real Fed funds rate, % (less core PCE)", d.DFF - d.PCEPILFE.pct_change(12) * 100, unit=" pp", delta_color="off")
+tile(b, "Real Fed funds rate, % (less core PCE)", d.DFF - inflation, unit=" pp", delta_color="off")
 tile(c, "Net liquidity, $tn (Fed assets – TGA – RRP)", (d.WALCL - d.WTREGEN - d.RRPONTSYD.fillna(0) * 1000) / 1e6)
 
 x = score.rename_axis("Date").reset_index()
